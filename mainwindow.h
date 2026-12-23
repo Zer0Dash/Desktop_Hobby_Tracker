@@ -25,6 +25,10 @@
 #include <QtCharts/QChart>
 #include <QtCharts/QPieSeries>
 #include <QtCharts/QPieSlice>
+#include <QtCharts/QBarSeries>
+#include <QtCharts/QBarSet>
+#include <QtCharts/QBarCategoryAxis>
+#include <QtCharts/QValueAxis>
 
 struct HobbyItem {
     QString hobbyId;
@@ -39,6 +43,10 @@ struct HobbyItem {
     QLabel *totalHoursValueLabel = nullptr;
     QLabel *activitiesValueLabel = nullptr;
     QLabel *hoursPerDayValueLabel = nullptr;
+
+    QChartView *chartView = nullptr;
+    QBarSet *barSet = nullptr;
+    QValueAxis *valueAxis = nullptr;
 };
 
 class MainWindow : public QWidget {
@@ -97,6 +105,7 @@ private:
     void showAddHobbyDialog();
     void showRenameHobbyDialog(const QString &hobbyId, const QString &currentName);
     void updateHobbyCardValues(HobbyItem &hobby);
+    void updateHobbyChart(HobbyItem &hobby);
     void updateOverviewChart();
     void requestStatsRefresh();
 };

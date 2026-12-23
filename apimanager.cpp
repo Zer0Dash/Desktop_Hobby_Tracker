@@ -135,7 +135,7 @@ void ApiManager::login(const QString &username, const QString &password)
             QJsonObject jsonObj = QJsonDocument::fromJson(responseData).object();
             if (jsonObj.contains("access_token")) {
                 saveTokens(
-                    jsonObj["access_token"].toString(),
+                    jsonObj["access_token"].toString() ,
                     jsonObj["refresh_token"].toString()
                     );
                 emit loginSuccess();
@@ -295,9 +295,14 @@ void ApiManager::fetchHobbiesStats(const QDate &dateFrom, const QDate &dateTo)
         if (statusCode == 401) {
             emit sessionExpired();
         } else if (reply->error() == QNetworkReply::NoError) {
-            emit hobbiesStatsLoaded(QJsonDocument::fromJson(responseData).object());
+            QJsonDocument doc = QJsonDocument::fromJson(responseData);
+            if (doc.isObject()) {
+                emit hobbiesStatsLoaded(doc.object());
+            } else {
+                emit apiError("Некорректный JSON в ответе /hobby/stats");
+            }
         } else {
-            emit apiError(extractErrorMessage(reply, responseData, "Не удалось загрузить статистику"));
+            emit apiError(extractErrorMessage(reply, responseData, "Не удалось загрузить общую статистику"));
         }
         reply->deleteLater();
     });
@@ -305,7 +310,7 @@ void ApiManager::fetchHobbiesStats(const QDate &dateFrom, const QDate &dateTo)
 
 void ApiManager::fetchHobbyStats(const QString &hobbyId, const QDate &dateFrom, const QDate &dateTo)
 {
-    QUrl url(QString("%1/hobby/%2/stats").arg(baseUrl, hobbyId));
+    QUrl url(baseUrl + "/hobby/" + hobbyId + "/stats");
     QUrlQuery query;
     query.addQueryItem("date_from", dateFrom.toString("yyyy-MM-dd"));
     query.addQueryItem("date_to", dateTo.toString("yyyy-MM-dd"));
@@ -321,7 +326,12 @@ void ApiManager::fetchHobbyStats(const QString &hobbyId, const QDate &dateFrom, 
         if (statusCode == 401) {
             emit sessionExpired();
         } else if (reply->error() == QNetworkReply::NoError) {
-            emit hobbyStatsLoaded(QJsonDocument::fromJson(responseData).object());
+            QJsonDocument doc = QJsonDocument::fromJson(responseData);
+            if (doc.isObject()) {
+                emit hobbyStatsLoaded(doc.object());
+            } else {
+                emit apiError("Некорректный JSON в ответе статистики хобби");
+            }
         } else {
             emit apiError(extractErrorMessage(reply, responseData, "Не удалось загрузить статистику хобби"));
         }
@@ -334,17 +344,15 @@ void ApiManager::addActivity(const QString &hobbyId, int durationMinutes, const 
     QUrl url(baseUrl + "/activity");
     QNetworkRequest request = createAuthorizedRequest(url);
 
-    QJsonObject json;
-    json["hobby_id"] = hobbyId;
-    json["duration_minutes"] = durationMinutes;
-    json["started_at"] = startedAt.toUTC().toString(Qt::ISODate);
-    if (note.trimmed().isEmpty()) {
-        json["note"] = QJsonValue::Null;
-    } else {
-        json["note"] = note.trimmed();
-    }
+    QJsonObject body;
+    body["hobby_id"] = hobbyId;
+    body["duration_minutes"] = durationMinutes;
+    body["started_at"] = startedAt.toUTC().toString(Qt::ISODate);
 
-    QNetworkReply *reply = networkManager->post(request, QJsonDocument(json).toJson());
+    QString trimmedNote = note.trimmed();
+    body["note"] = trimmedNote.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(trimmedNote);
+
+    QNetworkReply *reply = networkManager->post(request, QJsonDocument(body).toJson());
 
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         int statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -360,3 +368,4 @@ void ApiManager::addActivity(const QString &hobbyId, int durationMinutes, const 
         reply->deleteLater();
     });
 }
+

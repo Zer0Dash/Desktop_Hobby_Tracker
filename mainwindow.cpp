@@ -23,7 +23,7 @@ void MainWindow::loadInitialData()
 void MainWindow::requestStatsRefresh()
 {
     if (dateFromEdit && dateToEdit) {
-        apiManager->fetchHobbiesStats(dateFromEdit->date(), dateToEdit->date().addDays(1));
+        apiManager->fetchHobbiesStats(dateFromEdit->date(), dateToEdit->date());
     } else {
         apiManager->fetchHobbiesStats(QDate::currentDate().addDays(-30), QDate::currentDate());
     }
@@ -199,7 +199,7 @@ void MainWindow::setupApiConnections()
         commonHoursPerDayLabel->setText(QString::number(commonStats["hours_per_day"].toDouble(), 'f', 1) + " ч/д");
 
         QJsonArray statsArray = response["hobbies_stats"].toArray();
-        QStringList activeIds;
+        QSet<QString> activeIds;
 
         for (const QJsonValue &val : statsArray) {
             QJsonObject itemObj = val.toObject();
@@ -207,7 +207,7 @@ void MainWindow::setupApiConnections()
             QString name = itemObj["hobby_name"].toString();
             QJsonObject st = itemObj["stats"].toObject();
 
-            activeIds.append(id);
+            activeIds.insert(id);
             upsertHobby(
                 id,
                 name,
@@ -498,7 +498,41 @@ QWidget* MainWindow::createHobbyTab(HobbyItem &hobby)
     cardsRow->addWidget(createStatCard("ЧАСОВ В ДЕНЬ", &hobby.hoursPerDayValueLabel));
     tabLayout->addLayout(cardsRow);
 
-    tabLayout->addStretch();
+    auto *barSet = new QBarSet(hobby.name);
+    *barSet << hobby.totalHours;
+    barSet->setColor(QColor("#3b82f6"));
+
+    auto *series = new QBarSeries();
+    series->append(barSet);
+
+    auto *chart = new QChart();
+    chart->addSeries(series);
+    chart->setTitle("Часы за выбранный период");
+    chart->setBackgroundRoundness(12);
+    chart->legend()->setVisible(false);
+    chart->setAnimationOptions(QChart::SeriesAnimations);
+
+    auto *axisX = new QBarCategoryAxis();
+    axisX->append({hobby.name});
+    chart->addAxis(axisX, Qt::AlignBottom);
+    series->attachAxis(axisX);
+
+    auto *axisY = new QValueAxis();
+    axisY->setRange(0, qMax(1.0, hobby.totalHours * 1.2));
+    axisY->setLabelFormat("%.1f h");
+    chart->addAxis(axisY, Qt::AlignLeft);
+    series->attachAxis(axisY);
+
+    auto *chartView = new QChartView(chart, tabWidget);
+    chartView->setRenderHint(QPainter::Antialiasing);
+    chartView->setObjectName("chartCard");
+    chartView->setMinimumHeight(260);
+
+    tabLayout->addWidget(chartView, 1);
+
+    hobby.barSet = barSet;
+    hobby.valueAxis = axisY;
+    hobby.chartView = chartView;
 
     QString hobbyId = hobby.hobbyId;
 
@@ -610,6 +644,25 @@ void MainWindow::clearAllHobbies()
     totalTimeLabel->setText("00:00:00");
 }
 
+void MainWindow::updateHobbyChart(HobbyItem &hobby)
+{
+    if (!hobby.barSet || !hobby.valueAxis) return;
+
+    hobby.barSet->setLabel(hobby.name);
+    hobby.barSet->replace(0, hobby.totalHours);
+    hobby.valueAxis->setRange(0, qMax(1.0, hobby.totalHours * 1.2));
+
+    if (hobby.chartView && hobby.chartView->chart()) {
+        auto axes = hobby.chartView->chart()->axes(Qt::Horizontal);
+        if (!axes.isEmpty()) {
+            if (auto *axisX = qobject_cast<QBarCategoryAxis *>(axes.first())) {
+                axisX->clear();
+                axisX->append({hobby.name});
+            }
+        }
+    }
+}
+
 void MainWindow::updateHobbyCardValues(HobbyItem &hobby)
 {
     if (hobby.totalHoursValueLabel) {
@@ -621,7 +674,29 @@ void MainWindow::updateHobbyCardValues(HobbyItem &hobby)
     if (hobby.hoursPerDayValueLabel) {
         hobby.hoursPerDayValueLabel->setText(QString::number(hobby.hoursPerDay, 'f', 1) + " ч/д");
     }
+    updateHobbyChart(hobby);
 }
+
+namespace {
+QString formatDurationFromHours(double hours)
+{
+    if (hours <= 0.0) {
+        return QStringLiteral("0 мин");
+    }
+
+    const int totalMinutes = qRound(hours * 60.0);
+    if (totalMinutes < 60) {
+        return QStringLiteral("%1 мин").arg(totalMinutes);
+    }
+
+    const int h = totalMinutes / 60;
+    const int m = totalMinutes % 60;
+    if (m == 0) {
+        return QStringLiteral("%1 ч").arg(h);
+    }
+    return QStringLiteral("%1 ч %2 мин").arg(h).arg(m);
+}
+} // namespace
 
 void MainWindow::updateOverviewChart()
 {
@@ -633,15 +708,29 @@ void MainWindow::updateOverviewChart()
         QColor("#8b5cf6"), QColor("#ec4899"), QColor("#06b6d4")
     };
 
+    bool hasAnyActivity = false;
+    int colorIndex = 0;
+
     for (int i = 0; i < hobbies.size(); ++i) {
-        double hours = hobbies[i].totalHours;
-        double sliceValue = hours > 0.01 ? hours : 0.05;
-        QPieSlice *slice = overviewPieSeries->append(
-            QString("%1 (%2 ч)").arg(hobbies[i].name, QString::number(hours, 'f', 1)),
-            sliceValue
-            );
-        slice->setBrush(palette[i % palette.size()]);
-        slice->setLabelVisible(hours > 0.01);
+        const double hours = hobbies[i].totalHours;
+        const int minutes = qRound(hours * 60.0);
+        if (minutes <= 0) {
+            continue;
+        }
+
+        hasAnyActivity = true;
+        const QString label = QString("%1 (%2)").arg(hobbies[i].name, formatDurationFromHours(hours));
+
+        QPieSlice *slice = overviewPieSeries->append(label, hours);
+        slice->setBrush(palette[colorIndex % palette.size()]);
+        slice->setLabelVisible(true);
+        ++colorIndex;
+    }
+
+    if (!hasAnyActivity) {
+        QPieSlice *emptySlice = overviewPieSeries->append(QStringLiteral("Нет данных"), 1.0);
+        emptySlice->setBrush(QColor("#e2e8f0"));
+        emptySlice->setLabelVisible(true);
     }
 }
 
@@ -1050,3 +1139,4 @@ void MainWindow::applyStyles()
 
     this->setStyleSheet(styleSheet);
 }
+

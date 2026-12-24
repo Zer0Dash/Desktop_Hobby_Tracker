@@ -17,6 +17,8 @@ qt_add_executable(Gui_Hobby_Tracker
     apimanager.cpp
     registerwindow.h
     registerwindow.cpp
+    appconfig.h
+    appconfig.cpp
 
 )
 
@@ -33,6 +35,9 @@ install(TARGETS Gui_Hobby_Tracker
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
+
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/config.ini
+        DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 qt_generate_deploy_app_script(
     TARGET Gui_Hobby_Tracker

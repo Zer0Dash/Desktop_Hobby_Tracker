@@ -69,6 +69,7 @@ private:
 
     QPushButton *btnMain;
     QPushButton *btnStats;
+    QPushButton *btnPomodoro;
     QPushButton *btnAddHobby;
     QPushButton *btnLeave;
 
@@ -91,11 +92,32 @@ private:
 
     QList<HobbyItem> hobbies;
 
+    enum class PomodoroPhase { Work, ShortBreak, LongBreak };
+
+    static const int POMODORO_WORK_SECONDS = 25 * 60;
+    static const int POMODORO_SHORT_BREAK_SECONDS = 5 * 60;
+    static const int POMODORO_LONG_BREAK_SECONDS = 30 * 60;
+    static const int POMODORO_CYCLES_BEFORE_LONG_BREAK = 4;
+
+    QComboBox *pomodoroHobbySelector;
+    QLabel *pomodoroPhaseLabel;
+    QLabel *pomodoroTimerLabel;
+    QLabel *pomodoroCycleLabel;
+    QPushButton *pomodoroStartButton;
+    QPushButton *pomodoroStopButton;
+    QTimer *pomodoroTimer;
+    PomodoroPhase pomodoroPhase = PomodoroPhase::Work;
+    int pomodoroRemainingSeconds = POMODORO_WORK_SECONDS;
+    int pomodoroElapsedSeconds = 0;
+    int pomodoroCompletedCycles = 0;
+    QDateTime pomodoroRunStartedAt;
+
     void setupUI();
     void setupApiConnections();
     void applyStyles();
     QWidget* createMainTab();
     QWidget* createOverviewTab();
+    QWidget* createPomodoroTab();
     QWidget* createHobbyTab(HobbyItem &hobby);
     QWidget* createStatCard(const QString &caption, QLabel **valueLabelOut);
 
@@ -108,6 +130,12 @@ private:
     void updateHobbyChart(HobbyItem &hobby);
     void updateOverviewChart();
     void requestStatsRefresh();
+
+    void startPomodoroRun();
+    void handlePomodoroTimeout();
+    void handlePomodoroEarlyStop();
+    void applyPomodoroPhaseUI();
+    void notifyPomodoro(const QString &title, const QString &text);
 };
 
 #endif

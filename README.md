@@ -12,7 +12,9 @@ The application displays detailed user statistics, which include:
 
 * Sorting data by various parameters;
 
-* Visual charts and other informational graphical elements.
+* Visual charts and other informational graphical elements;
+
+* Pomodoro timer: 25 minutes of work, 5 minutes of break, long 30-minute break after 4 work sessions. Worked time is sent to the server the same way as the regular timer; break time is not tracked.
 
 ## 🔐 Registration and Authorization (JWT)
 
@@ -70,3 +72,55 @@ cd Front_Hobby_Tracker
 5. After successful configuration, click the **Build** button (the hammer icon in the bottom left corner or `Ctrl+B`) to compile the project.
 
 6. To launch the application, click the **Run** button (the green triangle or `Ctrl+R`).
+
+### Alternative: command-line build (without Qt Creator)
+
+The repository root contains a `build.bat` script. It builds both Debug and Release configurations (Ninja + MinGW shipped with Qt) and places the final exe together with all required Qt DLLs into `build\HobbyTracker_Desktop` via `windeployqt`:
+
+```bat
+build.bat
+```
+
+After a successful build, run `build\HobbyTracker_Desktop\Gui_Hobby_Tracker.exe` — it runs without Qt Creator and without missing-library errors.
+
+#### Build settings
+
+All paths live in `config.ini` (section `[build]`), so the script contains **no** machine-specific paths:
+
+| Key | Purpose |
+|-----|---------|
+| `QT_ROOT_DIR` | Qt installation root (needed when Qt is not in a standard location) |
+| `QT_DIR` | Full path to the Qt kit (the folder containing `bin\windeployqt.exe`) |
+| `MINGW_DIR` | Full path to the MinGW toolchain (the folder containing `bin\g++.exe`) |
+| `CMAKE_EXE` | Full path to `cmake.exe` |
+| `NINJA_EXE` | Full path to `ninja.exe` |
+| `TYPES` | Which configurations to build: `Debug Release`, `Release` or `Debug` |
+
+When the values are left empty, `build.bat` **finds the tools on its own**: first in `PATH`, then in `%USERPROFILE%\Qt`, `C:\Qt`, `D:\Qt`, `%ProgramFiles%\Qt`, etc. MinGW, CMake and Ninja are additionally looked up in the `Tools` folder next to Qt.
+
+To set paths for your machine, create a `config.ini.local` file (it is listed in `.gitignore` and never reaches the repository):
+
+```ini
+[build]
+QT_ROOT_DIR=C:\Qt
+MINGW_DIR=C:\Qt\Tools\mingw1310_64
+```
+
+Settings can also be passed directly on the command line:
+
+```bat
+build.bat /p:QT_DIR=C:\Qt\6.9.0\mingw_64 /p:TYPES=Release
+```
+
+#### Application settings
+
+The `[app]` section of `config.ini` (it is copied next to the exe) controls runtime behaviour:
+
+| Key | Purpose |
+|-----|---------|
+| `baseUrl` | Base URL of the API server |
+| `useMock` | `true` — login without contacting the server (user `admin`, password `1234`), `false` — real request |
+
+The file is looked up in this order: the `HOBBY_TRACKER_CONFIG` environment variable → `config.ini` next to the exe → one level up → the project root → the current directory. Values in `config.ini.local` take precedence over `config.ini`.
+
+Note: only the Release build is deployed as a standalone distribution. A Qt installation without debug libraries (`Qt6Cored.dll`, etc.) cannot deploy a Debug exe via `windeployqt --debug`, so `build\Debug\Gui_Hobby_Tracker.exe` is meant to be run under a debugger (e.g. from Qt Creator, which sets up the library paths itself).

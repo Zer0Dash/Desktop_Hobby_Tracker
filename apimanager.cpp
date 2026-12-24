@@ -1,10 +1,15 @@
 #include "apimanager.h"
+#include "appconfig.h"
+
 #include <QSettings>
 
 ApiManager::ApiManager(QObject *parent) : QObject(parent)
 {
     networkManager = new QNetworkAccessManager(this);
-    baseUrl = "http://localhost:8000";
+
+    const AppConfig &config = AppConfig::instance();
+    baseUrl = config.baseUrl();
+    useMock = config.useMock();
 
     QSettings settings("HobbyTracker", "DesktopClient");
     accessToken = settings.value("auth/access_token", "").toString();

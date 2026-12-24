@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include <QApplication>
 #include <QDialog>
 #include <QMessageBox>
 #include <QJsonArray>
@@ -61,11 +62,17 @@ void MainWindow::setupUI()
     btnStats->setCheckable(true);
     btnStats->setCursor(Qt::PointingHandCursor);
 
+    btnPomodoro = new QPushButton("Метод Помодоро", sideBar);
+    btnPomodoro->setCheckable(true);
+    btnPomodoro->setCursor(Qt::PointingHandCursor);
+
     navButtonGroup->addButton(btnMain);
     navButtonGroup->addButton(btnStats);
+    navButtonGroup->addButton(btnPomodoro);
 
     menuLayout->addWidget(btnMain);
     menuLayout->addWidget(btnStats);
+    menuLayout->addWidget(btnPomodoro);
     menuLayout->addSpacing(12);
 
     QFrame *divider = new QFrame(sideBar);
@@ -135,9 +142,11 @@ void MainWindow::setupUI()
 
     QWidget *mainPage = createMainTab();
     QWidget *overviewPage = createOverviewTab();
+    QWidget *pomodoroPage = createPomodoroTab();
 
     stackedWidget->addWidget(mainPage);
     stackedWidget->addWidget(overviewPage);
+    stackedWidget->addWidget(pomodoroPage);
 
     mainLayout->addWidget(sideBar);
     mainLayout->addWidget(stackedWidget);
@@ -149,6 +158,10 @@ void MainWindow::setupUI()
     connect(btnStats, &QPushButton::clicked, this, [this, overviewPage]() {
         requestStatsRefresh();
         stackedWidget->setCurrentWidget(overviewPage);
+    });
+
+    connect(btnPomodoro, &QPushButton::clicked, this, [this, pomodoroPage]() {
+        stackedWidget->setCurrentWidget(pomodoroPage);
     });
 
     connect(btnAddHobby, &QPushButton::clicked, this, &MainWindow::showAddHobbyDialog);
@@ -178,6 +191,10 @@ void MainWindow::setupApiConnections()
                 int comboIdx = hobbySelector->findData(hobbyId);
                 if (comboIdx >= 0) {
                     hobbySelector->setItemText(comboIdx, newName);
+                }
+                int pomodoroComboIdx = pomodoroHobbySelector->findData(hobbyId);
+                if (pomodoroComboIdx >= 0) {
+                    pomodoroHobbySelector->setItemText(pomodoroComboIdx, newName);
                 }
                 break;
             }
@@ -466,6 +483,226 @@ QWidget* MainWindow::createOverviewTab()
     return tabWidget;
 }
 
+QWidget* MainWindow::createPomodoroTab()
+{
+    QWidget *tabWidget = new QWidget();
+    QVBoxLayout *outerLayout = new QVBoxLayout(tabWidget);
+    outerLayout->setAlignment(Qt::AlignCenter);
+
+    QWidget *timerCard = new QWidget(tabWidget);
+    timerCard->setObjectName("timerCard");
+    timerCard->setFixedSize(480, 480);
+
+    QVBoxLayout *cardLayout = new QVBoxLayout(timerCard);
+    cardLayout->setAlignment(Qt::AlignCenter);
+    cardLayout->setContentsMargins(36, 32, 36, 32);
+    cardLayout->setSpacing(12);
+
+    QLabel *selectLabel = new QLabel("Выберите хобби для работы", timerCard);
+    selectLabel->setObjectName("mutedLabel");
+    selectLabel->setAlignment(Qt::AlignCenter);
+
+    pomodoroHobbySelector = new QComboBox(timerCard);
+    pomodoroHobbySelector->setObjectName("hobbySelector");
+    pomodoroHobbySelector->setCursor(Qt::PointingHandCursor);
+
+    pomodoroPhaseLabel = new QLabel("Работа", timerCard);
+    pomodoroPhaseLabel->setObjectName("mutedLabel");
+    pomodoroPhaseLabel->setAlignment(Qt::AlignCenter);
+
+    pomodoroTimerLabel = new QLabel("25:00", timerCard);
+    pomodoroTimerLabel->setObjectName("stopwatchLabel");
+    pomodoroTimerLabel->setAlignment(Qt::AlignCenter);
+
+    pomodoroCycleLabel = new QLabel(QString("Сессия 1 из %1").arg(POMODORO_CYCLES_BEFORE_LONG_BREAK), timerCard);
+    pomodoroCycleLabel->setObjectName("mutedLabel");
+    pomodoroCycleLabel->setAlignment(Qt::AlignCenter);
+
+    QHBoxLayout *buttonsLayout = new QHBoxLayout();
+    buttonsLayout->setSpacing(12);
+
+    pomodoroStartButton = new QPushButton("Начать работу", timerCard);
+    pomodoroStartButton->setObjectName("btnPrimary");
+    pomodoroStartButton->setCursor(Qt::PointingHandCursor);
+
+    pomodoroStopButton = new QPushButton("Завершить досрочно", timerCard);
+    pomodoroStopButton->setObjectName("btnDanger");
+    pomodoroStopButton->setCursor(Qt::PointingHandCursor);
+    pomodoroStopButton->hide();
+
+    buttonsLayout->addWidget(pomodoroStartButton);
+    buttonsLayout->addWidget(pomodoroStopButton);
+
+    cardLayout->addWidget(selectLabel);
+    cardLayout->addWidget(pomodoroHobbySelector);
+    cardLayout->addSpacing(4);
+    cardLayout->addWidget(pomodoroPhaseLabel);
+    cardLayout->addWidget(pomodoroTimerLabel);
+    cardLayout->addWidget(pomodoroCycleLabel);
+    cardLayout->addSpacing(4);
+    cardLayout->addLayout(buttonsLayout);
+
+    outerLayout->addWidget(timerCard);
+
+    pomodoroPhase = PomodoroPhase::Work;
+    pomodoroRemainingSeconds = POMODORO_WORK_SECONDS;
+    pomodoroElapsedSeconds = 0;
+    pomodoroCompletedCycles = 0;
+
+    pomodoroTimer = new QTimer(this);
+
+    connect(pomodoroTimer, &QTimer::timeout, this, [this]() {
+        pomodoroRemainingSeconds--;
+        if (pomodoroPhase == PomodoroPhase::Work) {
+            pomodoroElapsedSeconds++;
+        }
+        QTime display(0, 0, 0);
+        display = display.addSecs(pomodoroRemainingSeconds);
+        pomodoroTimerLabel->setText(display.toString("mm:ss"));
+        if (pomodoroRemainingSeconds <= 0) {
+            pomodoroTimer->stop();
+            handlePomodoroTimeout();
+        }
+    });
+
+    connect(pomodoroStartButton, &QPushButton::clicked, this, &MainWindow::startPomodoroRun);
+    connect(pomodoroStopButton, &QPushButton::clicked, this, &MainWindow::handlePomodoroEarlyStop);
+
+    return tabWidget;
+}
+
+void MainWindow::startPomodoroRun()
+{
+    if (pomodoroHobbySelector->count() == 0) {
+        QMessageBox::information(this, "Нет хобби", "Сначала добавьте хотя бы одно хобби в боковой панели.");
+        return;
+    }
+    if (pomodoroTimer->isActive()) {
+        return;
+    }
+    if (pomodoroPhase == PomodoroPhase::Work && pomodoroElapsedSeconds == 0) {
+        pomodoroRunStartedAt = QDateTime::currentDateTimeUtc();
+    }
+    pomodoroTimer->start(1000);
+    pomodoroHobbySelector->setEnabled(false);
+    pomodoroStartButton->hide();
+    pomodoroStopButton->setText(pomodoroPhase == PomodoroPhase::Work ? "Завершить досрочно" : "Пропустить отдых");
+    pomodoroStopButton->show();
+}
+
+void MainWindow::handlePomodoroTimeout()
+{
+    if (pomodoroPhase == PomodoroPhase::Work) {
+        const int workedSeconds = pomodoroElapsedSeconds;
+        const QString hobbyId = pomodoroHobbySelector->currentData().toString();
+        if (workedSeconds > 0 && !hobbyId.isEmpty()) {
+            totalSessionSeconds += workedSeconds;
+            QTime totalTime(0, 0, 0);
+            totalTime = totalTime.addSecs(totalSessionSeconds);
+            totalTimeLabel->setText(totalTime.toString("hh:mm:ss"));
+
+            const int minutes = qMax(1, workedSeconds / 60);
+            const QDateTime startedAt = pomodoroRunStartedAt.isValid()
+                                            ? pomodoroRunStartedAt
+                                            : QDateTime::currentDateTimeUtc().addSecs(-workedSeconds);
+            apiManager->addActivity(hobbyId, minutes, startedAt, QStringLiteral("Помодоро"));
+        }
+        pomodoroCompletedCycles++;
+        if (pomodoroCompletedCycles % POMODORO_CYCLES_BEFORE_LONG_BREAK == 0) {
+            pomodoroPhase = PomodoroPhase::LongBreak;
+            notifyPomodoro("Помодоро",
+                           QString("Отличная работа! Выполнено %1 сессии — время длинного отдыха.")
+                               .arg(pomodoroCompletedCycles));
+        } else {
+            pomodoroPhase = PomodoroPhase::ShortBreak;
+            notifyPomodoro("Помодоро", "Рабочая сессия завершена! Пора отдохнуть.");
+        }
+    } else {
+        pomodoroPhase = PomodoroPhase::Work;
+        notifyPomodoro("Помодоро", "Отдых окончен. Пора работать!");
+    }
+    pomodoroElapsedSeconds = 0;
+    applyPomodoroPhaseUI();
+}
+
+void MainWindow::handlePomodoroEarlyStop()
+{
+    pomodoroTimer->stop();
+
+    if (pomodoroPhase == PomodoroPhase::Work) {
+        const int workedSeconds = pomodoroElapsedSeconds;
+        if (workedSeconds > 0) {
+            totalSessionSeconds += workedSeconds;
+            QTime totalTime(0, 0, 0);
+            totalTime = totalTime.addSecs(totalSessionSeconds);
+            totalTimeLabel->setText(totalTime.toString("hh:mm:ss"));
+
+            const QString hobbyId = pomodoroHobbySelector->currentData().toString();
+            if (!hobbyId.isEmpty()) {
+                const int minutes = qMax(1, workedSeconds / 60);
+                const QDateTime startedAt = pomodoroRunStartedAt.isValid()
+                                                ? pomodoroRunStartedAt
+                                                : QDateTime::currentDateTimeUtc().addSecs(-workedSeconds);
+                apiManager->addActivity(hobbyId, minutes, startedAt, QStringLiteral("Помодоро"));
+            }
+            pomodoroCompletedCycles++;
+        }
+        pomodoroPhase = (pomodoroCompletedCycles > 0
+                         && pomodoroCompletedCycles % POMODORO_CYCLES_BEFORE_LONG_BREAK == 0)
+                            ? PomodoroPhase::LongBreak
+                            : PomodoroPhase::ShortBreak;
+    } else {
+        pomodoroPhase = PomodoroPhase::Work;
+    }
+
+    pomodoroElapsedSeconds = 0;
+    applyPomodoroPhaseUI();
+}
+
+void MainWindow::applyPomodoroPhaseUI()
+{
+    int phaseSeconds = POMODORO_WORK_SECONDS;
+    switch (pomodoroPhase) {
+    case PomodoroPhase::Work:
+        phaseSeconds = POMODORO_WORK_SECONDS;
+        pomodoroPhaseLabel->setText("Работа");
+        pomodoroStartButton->setText("Начать работу");
+        pomodoroCycleLabel->setText(QString("Сессия %1 из %2")
+                                        .arg((pomodoroCompletedCycles % POMODORO_CYCLES_BEFORE_LONG_BREAK) + 1)
+                                        .arg(POMODORO_CYCLES_BEFORE_LONG_BREAK));
+        break;
+    case PomodoroPhase::ShortBreak:
+        phaseSeconds = POMODORO_SHORT_BREAK_SECONDS;
+        pomodoroPhaseLabel->setText("Короткий отдых");
+        pomodoroStartButton->setText("Начать отдых");
+        pomodoroCycleLabel->setText(QString("Следующая сессия: %1 из %2")
+                                        .arg((pomodoroCompletedCycles % POMODORO_CYCLES_BEFORE_LONG_BREAK) + 1)
+                                        .arg(POMODORO_CYCLES_BEFORE_LONG_BREAK));
+        break;
+    case PomodoroPhase::LongBreak:
+        phaseSeconds = POMODORO_LONG_BREAK_SECONDS;
+        pomodoroPhaseLabel->setText("Длинный отдых");
+        pomodoroStartButton->setText("Начать отдых");
+        pomodoroCycleLabel->setText(QString("Выполнено сессий: %1").arg(pomodoroCompletedCycles));
+        break;
+    }
+
+    pomodoroRemainingSeconds = phaseSeconds;
+    QTime display(0, 0, 0);
+    display = display.addSecs(phaseSeconds);
+    pomodoroTimerLabel->setText(display.toString("mm:ss"));
+
+    pomodoroHobbySelector->setEnabled(true);
+    pomodoroStartButton->show();
+    pomodoroStopButton->hide();
+}
+
+void MainWindow::notifyPomodoro(const QString &title, const QString &text)
+{
+    QApplication::beep();
+    QMessageBox::information(this, title, text);
+}
+
 QWidget* MainWindow::createHobbyTab(HobbyItem &hobby)
 {
     QWidget *tabWidget = new QWidget();
@@ -575,6 +812,10 @@ void MainWindow::upsertHobby(const QString &hobbyId, const QString &name, double
             if (comboIdx >= 0) {
                 hobbySelector->setItemText(comboIdx, name);
             }
+            int pomodoroComboIdx = pomodoroHobbySelector->findData(hobbyId);
+            if (pomodoroComboIdx >= 0) {
+                pomodoroHobbySelector->setItemText(pomodoroComboIdx, name);
+            }
             updateHobbyCardValues(hobbies[i]);
             return;
         }
@@ -600,6 +841,7 @@ void MainWindow::upsertHobby(const QString &hobbyId, const QString &name, double
     updateHobbyCardValues(hobby);
 
     hobbySelector->addItem(name, hobbyId);
+    pomodoroHobbySelector->addItem(name, hobbyId);
 
     hobbies.append(hobby);
 
@@ -616,6 +858,10 @@ void MainWindow::removeHobbyLocally(const QString &hobbyId)
             int comboIdx = hobbySelector->findData(hobbyId);
             if (comboIdx >= 0) {
                 hobbySelector->removeItem(comboIdx);
+            }
+            int pomodoroComboIdx = pomodoroHobbySelector->findData(hobbyId);
+            if (pomodoroComboIdx >= 0) {
+                pomodoroHobbySelector->removeItem(pomodoroComboIdx);
             }
             if (hobbies[i].navButton) {
                 navButtonGroup->removeButton(hobbies[i].navButton);
@@ -642,6 +888,12 @@ void MainWindow::clearAllHobbies()
     totalSessionSeconds = 0;
     stopwatchLabel->setText("00:00:00");
     totalTimeLabel->setText("00:00:00");
+
+    pomodoroTimer->stop();
+    pomodoroPhase = PomodoroPhase::Work;
+    pomodoroElapsedSeconds = 0;
+    pomodoroCompletedCycles = 0;
+    applyPomodoroPhaseUI();
 }
 
 void MainWindow::updateHobbyChart(HobbyItem &hobby)

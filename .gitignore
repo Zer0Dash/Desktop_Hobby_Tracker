@@ -61,3 +61,7 @@ CMakeLists.txt.user*
 *.swp
 Testing/
 .cache/
+
+# Local machine specific overrides (see config.ini)
+config.ini.local
+build.local.bat
